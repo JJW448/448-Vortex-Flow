@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>448 Vortex — Donor Data Flow</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:           #0a0e1a;
+    --bg2:          #0f1525;
+    --bg3:          #151c30;
+    --grid:         rgba(255,255,255,0.03);
+    --border:       rgba(255,255,255,0.08);
+    --border-bright:rgba(255,255,255,0.18);
+
+    --col-a:        #2E75B6;
+    --col-a-light:  #5b9fd4;
+    --col-a-dim:    rgba(46,117,182,0.15);
+    --col-a-glow:   rgba(46,117,182,0.35);
+
+    --col-b:        #0E8F8F;
+    --col-b-light:  #2bbaba;
+    --col-b-dim:    rgba(14,143,143,0.15);
+    --col-b-glow:   rgba(14,143,143,0.35);
+
+    --col-c:        #7B3FD4;
+    --col-c-light:  #a574e8;
+    --col-c-dim:    rgba(123,63,212,0.15);
+    --col-c-glow:   rgba(123,63,212,0.35);
+
+    --col-d:        #1D7A3A;
+    --col-d-light:  #3aab5a;
+    --col-d-dim:    rgba(29,122,58,0.15);
+    --col-d-glow:   rgba(29,122,58,0.35);
+
+    --col-arrow:    #4a90d9;
+    --text-bright:  #f0f4ff;
+    --text-mid:     #8a9bbf;
+    --text-dim:     #4a5570;
+    --mono:         'IBM Plex Mono', monospace;
+    --sans:         'IBM Plex Sans', sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    font-family: var(--sans);
+    color: var(--text-bright);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Grid background */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .page {
+    position: relative;
+    z-index: 1;
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 48px 24px 80px;
+  }
+
+  /* ── HEADER ── */
+  .header {
+    text-align: center;
+    margin-bottom: 56px;
+    animation: fadeDown 0.6s ease both;
+  }
+  .header-eyebrow {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.2em;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    margin-bottom: 16px;
+  }
+  .header h1 {
+    font-size: clamp(28px, 5vw, 44px);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+    color: var(--text-bright);
+  }
+  .header h1 span {
+    color: var(--col-a-light);
+  }
+  .header-sub {
+    margin-top: 12px;
+    font-size: 14px;
+    color: var(--text-mid);
+    font-weight: 300;
+  }
+  .isolation-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 20px;
+    padding: 6px 16px;
+    border: 1px solid rgba(255,180,50,0.3);
+    border-radius: 4px;
+    background: rgba(255,160,0,0.07);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: #f0b840;
+    letter-spacing: 0.1em;
+  }
+  .isolation-badge::before {
+    content: '⚠';
+    font-size: 13px;
+  }
+
+  /* ── FLOW WRAPPER ── */
+  .flow {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+
+  /* ── PART BLOCK ── */
+  .part {
+    position: relative;
+    border-radius: 8px;
+    overflow: visible;
+    opacity: 0;
+    transform: translateY(24px);
+    transition: opacity 0.5s ease, transform 0.5s ease;
+  }
+  .part.visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .part-inner {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    cursor: pointer;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .part-inner:hover {
+    border-color: var(--border-bright);
+  }
+
+  .part[data-part="A"] .part-inner:hover { box-shadow: 0 0 32px var(--col-a-glow); border-color: var(--col-a); }
+  .part[data-part="B"] .part-inner:hover { box-shadow: 0 0 32px var(--col-b-glow); border-color: var(--col-b); }
+  .part[data-part="C"] .part-inner:hover { box-shadow: 0 0 32px var(--col-c-glow); border-color: var(--col-c); }
+  .part[data-part="D"] .part-inner:hover { box-shadow: 0 0 32px var(--col-d-glow); border-color: var(--col-d); }
+
+  .part[data-part="A"].expanded .part-inner { box-shadow: 0 0 48px var(--col-a-glow); border-color: var(--col-a); }
+  .part[data-part="B"].expanded .part-inner { box-shadow: 0 0 48px var(--col-b-glow); border-color: var(--col-b); }
+  .part[data-part="C"].expanded .part-inner { box-shadow: 0 0 48px var(--col-c-glow); border-color: var(--col-c); }
+  .part[data-part="D"].expanded .part-inner { box-shadow: 0 0 48px var(--col-d-glow); border-color: var(--col-d); }
+
+  /* Part header */
+  .part-header {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 20px;
+    padding: 20px 24px;
+    background: var(--bg2);
+    user-select: none;
+  }
+
+  .part-badge {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 52px;
+    height: 52px;
+    border-radius: 6px;
+    font-family: var(--mono);
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .part-badge .badge-label { font-size: 9px; letter-spacing: 0.15em; opacity: 0.7; }
+  .part-badge .badge-letter { font-size: 24px; line-height: 1; }
+
+  .part[data-part="A"] .part-badge { background: var(--col-a-dim); color: var(--col-a-light); border: 1px solid var(--col-a); }
+  .part[data-part="B"] .part-badge { background: var(--col-b-dim); color: var(--col-b-light); border: 1px solid var(--col-b); }
+  .part[data-part="C"] .part-badge { background: var(--col-c-dim); color: var(--col-c-light); border: 1px solid var(--col-c); }
+  .part[data-part="D"] .part-badge { background: var(--col-d-dim); color: var(--col-d-light); border: 1px solid var(--col-d); }
+
+  .part-title-group { min-width: 0; }
+  .part-eyebrow {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+  .part[data-part="A"] .part-eyebrow { color: var(--col-a-light); }
+  .part[data-part="B"] .part-eyebrow { color: var(--col-b-light); }
+  .part[data-part="C"] .part-eyebrow { color: var(--col-c-light); }
+  .part[data-part="D"] .part-eyebrow { color: var(--col-d-light); }
+
+  .part-title {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .part-subtitle {
+    font-size: 12px;
+    color: var(--text-mid);
+    margin-top: 3px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .toggle-icon {
+    font-size: 20px;
+    color: var(--text-dim);
+    transition: transform 0.3s ease, color 0.2s;
+    flex-shrink: 0;
+    font-family: var(--mono);
+  }
+  .part.expanded .toggle-icon { transform: rotate(180deg); color: var(--text-mid); }
+
+  /* Part body */
+  .part-body {
+    max-height: 0;
+    overflow: hidden;
+    transition: max-height 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+    background: var(--bg3);
+  }
+  .part.expanded .part-body { max-height: 1200px; }
+
+  .part-body-inner {
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* Phase nodes */
+  .phase-row {
+    display: flex;
+    gap: 12px;
+    align-items: stretch;
+  }
+
+  .phase-connector {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 28px;
+    flex-shrink: 0;
+    padding-top: 4px;
+  }
+  .phase-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    margin-top: 6px;
+  }
+  .phase-line {
+    width: 2px;
+    flex: 1;
+    margin-top: 4px;
+    min-height: 20px;
+  }
+
+  .part[data-part="A"] .phase-dot { background: var(--col-a); }
+  .part[data-part="A"] .phase-line { background: linear-gradient(to bottom, var(--col-a), transparent); }
+  .part[data-part="B"] .phase-dot { background: var(--col-b); }
+  .part[data-part="B"] .phase-line { background: linear-gradient(to bottom, var(--col-b), transparent); }
+  .part[data-part="C"] .phase-dot { background: var(--col-c); }
+  .part[data-part="C"] .phase-line { background: linear-gradient(to bottom, var(--col-c), transparent); }
+  .part[data-part="D"] .phase-dot { background: var(--col-d); }
+  .part[data-part="D"] .phase-line { background: linear-gradient(to bottom, var(--col-d), transparent); }
+
+  .phase-card {
+    flex: 1;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg2);
+    padding: 14px 16px;
+    min-width: 0;
+  }
+
+  .phase-name {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+  .part[data-part="A"] .phase-name { color: var(--col-a-light); }
+  .part[data-part="B"] .phase-name { color: var(--col-b-light); }
+  .part[data-part="C"] .phase-name { color: var(--col-c-light); }
+  .part[data-part="D"] .phase-name { color: var(--col-d-light); }
+
+  .phase-desc {
+    font-size: 13px;
+    color: var(--text-mid);
+    line-height: 1.5;
+  }
+
+  .phase-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .tag {
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 3px 8px;
+    border-radius: 3px;
+    letter-spacing: 0.06em;
+  }
+
+  .part[data-part="A"] .tag { background: var(--col-a-dim); color: var(--col-a-light); border: 1px solid rgba(46,117,182,0.25); }
+  .part[data-part="B"] .tag { background: var(--col-b-dim); color: var(--col-b-light); border: 1px solid rgba(14,143,143,0.25); }
+  .part[data-part="C"] .tag { background: var(--col-c-dim); color: var(--col-c-light); border: 1px solid rgba(123,63,212,0.25); }
+  .part[data-part="D"] .tag { background: var(--col-d-dim); color: var(--col-d-light); border: 1px solid rgba(29,122,58,0.25); }
+
+  .tag.warn { background: rgba(255,160,0,0.1); color: #f0b840; border: 1px solid rgba(255,160,0,0.2); }
+
+  .callout-note {
+    margin-top: 4px;
+    padding: 10px 14px;
+    border-radius: 5px;
+    font-size: 12px;
+    line-height: 1.5;
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+  }
+  .callout-note .note-icon { flex-shrink: 0; font-size: 14px; margin-top: 1px; }
+
+  .part[data-part="A"] .callout-note { background: rgba(255,120,80,0.07); border: 1px solid rgba(255,120,80,0.15); color: #f08060; }
+  .part[data-part="B"] .callout-note { background: var(--col-b-dim); border: 1px solid rgba(14,143,143,0.2); color: var(--col-b-light); }
+  .part[data-part="C"] .callout-note { background: var(--col-c-dim); border: 1px solid rgba(123,63,212,0.2); color: var(--col-c-light); }
+  .part[data-part="D"] .callout-note { background: var(--col-d-dim); border: 1px solid rgba(29,122,58,0.2); color: var(--col-d-light); }
+
+  /* ── ARROW BETWEEN PARTS ── */
+  .flow-arrow {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 6px 0;
+    gap: 0;
+    position: relative;
+    z-index: 2;
+  }
+  .flow-arrow-line {
+    width: 2px;
+    height: 28px;
+    background: linear-gradient(to bottom, var(--col-arrow), rgba(74,144,217,0.3));
+  }
+  .flow-arrow-head {
+    width: 0;
+    height: 0;
+    border-left: 7px solid transparent;
+    border-right: 7px solid transparent;
+    border-top: 10px solid var(--col-arrow);
+    opacity: 0.7;
+  }
+  .flow-arrow-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--text-dim);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    margin-top: 6px;
+  }
+
+  /* ── FEEDBACK RETURN LINE ── */
+  .feedback-arc {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 24px 0 8px;
+    padding: 12px 20px;
+    border: 1px dashed rgba(29,122,58,0.35);
+    border-radius: 6px;
+    background: rgba(29,122,58,0.05);
+  }
+  .feedback-arc-icon { font-size: 22px; color: var(--col-d-light); }
+  .feedback-arc-text { font-size: 12px; color: var(--text-mid); line-height: 1.5; }
+  .feedback-arc-text strong { color: var(--col-d-light); }
+
+  /* ── LEGEND ── */
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 40px;
+    padding: 20px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg2);
+  }
+  .legend-title {
+    width: 100%;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-mid);
+  }
+  .legend-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+
+  /* ── ANIMATIONS ── */
+  @keyframes fadeDown {
+    from { opacity: 0; transform: translateY(-16px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  /* ── RESPONSIVE ── */
+  @media (max-width: 600px) {
+    .part-title { font-size: 15px; }
+    .part-subtitle { display: none; }
+    .phase-row { flex-direction: column; }
+    .phase-connector { flex-direction: row; width: 100%; height: 28px; padding: 0; }
+    .phase-line { width: auto; height: 2px; min-height: unset; flex: 1; }
+  }
+</style>
+</head>
+<body>
+
+<div class="page">
+
+  <!-- HEADER -->
+  <div class="header">
+    <div class="header-eyebrow">448 Vortex  ·  Internal Reference  ·  Operational Architecture</div>
+    <h1>Donor Data <span>Flow</span></h1>
+    <div class="header-sub">End-to-end — Blood Center Collection through Vortex Engagement and Feedback Loop</div>
+    <div class="isolation-badge">Client-Isolated Architecture — No Cross-Client Data Sharing</div>
+  </div>
+
+  <!-- FLOW -->
+  <div class="flow">
+
+    <!-- ═══════════════════════════════════════════════════════ PART A -->
+    <div class="part" data-part="A" id="partA">
+      <div class="part-inner" onclick="toggle('partA')">
+        <div class="part-header">
+          <div class="part-badge">
+            <span class="badge-label">PART</span>
+            <span class="badge-letter">A</span>
+          </div>
+          <div class="part-title-group">
+            <div class="part-eyebrow">Blood Center Side</div>
+            <div class="part-title">Donation &amp; BECS</div>
+            <div class="part-subtitle">Donor presents → Collection → Lab testing → BECS updated</div>
+          </div>
+          <div class="toggle-icon">▾</div>
+        </div>
+      </div>
+      <div class="part-body">
+        <div class="part-body-inner">
+
+          <div class="phase-row">
+            <div class="phase-connector"><div class="phase-dot"></div><div class="phase-line"></div></div>
+            <div class="phase-card">
+              <div class="phase-name">A1 — Donor Presents</div>
+              <div class="phase-desc">Donor arrives with ID. Staff opens BECS. Record lookup determines whether this is a new donor or a return donor.</div>
+              <div class="phase-tags">
+                <span class="tag">New → Record Created</span>
+                <span class="tag">Return → Record Retrieved</span>
+                <span class="tag">NDDR Checked</span>
+                <span class="tag">Deferral / Interval Verified</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="phase-row">
+            <div class="phase-connector"><div class="phase-dot"></div><div class="phase-line"></div></div>
+            <div class="phase-card">
+              <div class="phase-name">A2 — Screening</div>
+              <div class="phase-desc">Donor completes Donor History Questionnaire (DHQ). Vitals taken — hemoglobin, blood pressure, pulse, temperature, weight. BECS applies automated threshold logic. All responses written to donor record.</div>
+              <div class="phase-tags">
+                <span class="tag">DHQ</span>
+                <span class="tag">Vitals</span>
+                <span class="tag">Automated Deferral Logic</span>
+                <span class="tag">All Data Retained</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="phase-row">
+            <div class="phase-connector"><div class="phase-dot"></div><div class="phase-line"></div></div>
+            <div class="phase-card">
+              <div class="phase-name">A3 — Collection</div>
+              <div class="phase-desc">Donation collected. BECS creates donation record — ISBT 128 unit number assigned. Component type, site, staff, date, and time recorded. 56-day interval clock set or reset.</div>
+              <div class="phase-tags">
+                <span class="tag">ISBT 128 Unit Number</span>
+                <span class="tag">Component Type</span>
+                <span class="tag">56-Day Clock Set</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="phase-row">
+            <div class="phase-connector"><div class="phase-dot"></div></div>
+            <div class="phase-card">
+              <div class="phase-name">A4 — Lab Testing &amp; BECS Update</div>
+              <div class="phase-desc">Full infectious disease panel processed. ABO/Rh confirmed. Results returned to BECS. Non-reactive → unit released. Reactive → quarantine, deferral, NDDR reporting. BECS donor record fully updated.</div>
+              <div class="phase-tags">
+                <span class="tag">Infectious Disease Panel</span>
+                <span class="tag">ABO/Rh Confirmed</span>
+                <span class="tag">Unit Released or Quarantined</span>
+                <span class="tag">BECS Record Complete</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="callout-note">
+            <span class="note-icon">🚫</span>
+            <span><strong>BECS Boundary:</strong> Everything in Part A occurs entirely within the blood center's BECS instance. 448 Vortex has no access to BECS, no visibility into medical records or deferral status, and no ability to write to BECS at any point.</span>
+          </div>
+
+        </div>
+      </div>
+    </div>
+
+    <!-- ARROW A→B -->
+    <div class="flow-arrow">
+      <div class="flow-arrow-line"></div>
+      <div class="flow-arrow-head"></div>
+      <div class="flow-arrow-label">Scheduled Batch Output</div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════ PART B -->
+    <div class="part" data-part="B" id="partB">
+      <div class="part-inner" onclick="toggle('partB')">
+        <div class="part-header">
+          <div class="part-badge">
+            <span class="badge-label">PART</span>
+            <span class="badge-letter">B</span>
+          </div>
+          <div class="part-title-group">
+            <div class="part-eyebrow">Handoff Layer</div>
+            <div class="part-title">Batch Output &amp; Data Lake</div>
+            <div class="part-subtitle">Structured export → Vortex ingestion → Donor attributes updated</div>
+          </div>
+          <div class="toggle-icon">▾</div>
+        </div>
+      </div>
+      <div class="part-body">
+        <div class="part-body-inner">
+
+          <div class="phase-row">
+            <div class="phase-connector"><div class="phase-dot"></div><div class="phase-line"></div></div>
+            <div class="phase-card">
+              <div class="phase-name">B1 — Scheduled Batch Export</div>
+              <div class="phase-desc">Blood center outputs structured donor data to the Vortex data lake on a scheduled cycle. This is not raw BECS data. It is a blood center and Vortex-specific export — no medical records, no deferral detail, no DHQ responses, no test results.</div>
+              <div class="phase-tags">
+                <span class="tag">Last Donation Date</span>
+                <span class="tag">Component Type</span>
+                <span class="tag">Blood Type</span>
+                <span class="tag">Contact Info</span>
+                <span class="tag">Donation History</span>
+                <span class="tag warn">Not Real-Time</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="phase-row">
+            <div class="phase-connector"><div class="phase-dot"></div></div>
+            <div class="phase-card">
+              <div class="phase-name">B2 — Data Lake Ingestion</div>
+              <div class="phase-desc">Vortex matches incoming data to existing donor records by client-specific identifier. New donors get new data lake records. Existing donors get updated attributes. All data is client-scoped — Carter data and OBI data are in completely separate lanes.</div>
+              <div class="phase-tags">
+                <span class="tag">Performance Tracking</span>
+                <span class="tag">Donor Profiling</span>
+                <span class="tag">Predictive Trends</span>
+                <span class="tag warn">Client-Isolated</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="callout-note">
+            <span class="note-icon">↔</span>
+            <span><strong>Handoff Note:</strong> The batch export is the only point at which blood center data enters Vortex. After ingestion, Vortex operates entirely on its own data lake until the next scheduled batch arrives.</span>
+          </div>
+
+        </div>
+      </div>
+    </div>
+
+    <!-- ARROW B→C -->
+    <div class="flow-arrow">
+      <div class="flow-arrow-line"></div>
+      <div class="flow-arrow-head"></div>
+      <div class="flow-arrow-label">Eligibility Evaluation</div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════ PART C -->
+    <div class="part" data-part="C" id="partC">
+      <div class="part-inner" onclick="toggle('partC')">
+        <div class="part-header">
+          <div class="part-badge">
+            <span class="badge-label">PART</span>
+            <span class="badge-letter">C</span>
+          </div>
+          <div class="part-title-group">
+            <div class="part-eyebrow">Vortex Platform</div>
+            <div class="part-title">Flow · Governor · Signal · Nexus · Halo</div>
+            <div class="part-subtitle">Eligibility engine → Contact decisioning → Outbound channels → Interaction → Self-schedule</div>
+          </div>
+          <div class="toggle-icon">▾</div>
+        </div>
+      </div>
+      <div class="part-body">
+        <div class="part-body-inner">
+
+          <div class="phase-row">
+            <div class="phase-connector"><div class="phase-dot"></div><div class="phase-line"></div></div>
+            <div class="phase-card">
+              <div class="phase-name">C1 — Vortex Flow  ·  Eligibility Engine</div>
+              <div class="phase-desc">Automated, algorithm-driven engine evaluates every donor in the data lake against five factors. No manual trigger. Runs continuously within each client's campaign universe.</div>
+              <div class="phase-tags">
+                <span class="tag">Timing Rules</span>
+                <span class="tag">Slot Constraints</span>
+                <span class="tag">Attribute Permissions</span>
+                <span class="tag">Contact Governance Logic</span>
+                <span class="tag">Automated Decisioning</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="phase-row">
+            <div class="phase-connector"><div class="phase-dot"></div><div class="phase-line"></div></div>
+            <div class="phase-card">
+              <div class="phase-name">C2 — Contact Governor  ·  Channel &amp; Timing Decision</div>
+              <div class="phase-desc">Global infrastructure, client-scoped execution. Evaluates full contact history, frequency rules, channel performance, and campaign priority. Determines how, when, and through which channel to contact the donor. Suppresses contact if frequency rules are violated — regardless of Flow eligibility.</div>
+              <div class="phase-tags">
+                <span class="tag">Contact History</span>
+                <span class="tag">Frequency Rules</span>
+                <span class="tag">Channel Performance</span>
+                <span class="tag">Campaign Priority</span>
+                <span class="tag warn">Global · Client-Scoped</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="phase-row">
+            <div class="phase-connector"><div class="phase-dot"></div><div class="phase-line"></div></div>
+            <div class="phase-card">
+              <div class="phase-name">C3 — Vortex Signal  ·  Outbound Contact</div>
+              <div class="phase-desc">Executes the contact recommendation from Contact Governor through the selected channel. All attempts and outcomes logged to the data lake immediately.</div>
+              <div class="phase-tags">
+                <span class="tag">Live Agent</span>
+                <span class="tag">Outbound Text / SMS</span>
+                <span class="tag">Email</span>
+                <span class="tag">AI Interaction</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="phase-row">
+            <div class="phase-connector"><div class="phase-dot"></div><div class="phase-line"></div></div>
+            <div class="phase-card">
+              <div class="phase-name">C4 — Nexus CRM  ·  Live Agent</div>
+              <div class="phase-desc">Live agents interact with donors through the Nexus CRM. Agent is presented with donation history, campaign context, and available drive slots. Outcomes — scheduled, declined, callback, opt-out, no answer — written to data lake.</div>
+              <div class="phase-tags">
+                <span class="tag">Outbound Calls</span>
+                <span class="tag">Appointment Scheduling</span>
+                <span class="tag">Outcome Logging</span>
+                <span class="tag warn">No BECS Access</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="phase-row">
+            <div class="phase-connector"><div class="phase-dot"></div></div>
+            <div class="phase-card">
+              <div class="phase-name">C5 — Vortex Halo  ·  Donor Self-Schedule</div>
+              <div class="phase-desc">Donor self-selects drive, date, and appointment slot. Appointment confirmed in Halo — slot reserved. Halo reports back to Vortex data lake, suppresses further outreach for this campaign cycle, and syncs appointment downstream to the blood center.</div>
+              <div class="phase-tags">
+                <span class="tag">Self-Scheduling</span>
+                <span class="tag">Slot Reservation</span>
+                <span class="tag">Downstream Sync to Blood Center</span>
+                <span class="tag">Contact Governor Notified</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+
+    <!-- ARROW C→D -->
+    <div class="flow-arrow">
+      <div class="flow-arrow-line"></div>
+      <div class="flow-arrow-head"></div>
+      <div class="flow-arrow-label">All Outcomes → Data Lake</div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════ PART D -->
+    <div class="part" data-part="D" id="partD">
+      <div class="part-inner" onclick="toggle('partD')">
+        <div class="part-header">
+          <div class="part-badge">
+            <span class="badge-label">PART</span>
+            <span class="badge-letter">D</span>
+          </div>
+          <div class="part-title-group">
+            <div class="part-eyebrow">Feedback Loop</div>
+            <div class="part-title">Outcomes &amp; Regulation</div>
+            <div class="part-subtitle">All outcomes → Data lake → Contact Governor → Flow re-evaluation → Cycle restarts</div>
+          </div>
+          <div class="toggle-icon">▾</div>
+        </div>
+      </div>
+      <div class="part-body">
+        <div class="part-body-inner">
+
+          <div class="phase-row">
+            <div class="phase-connector"><div class="phase-dot"></div><div class="phase-line"></div></div>
+            <div class="phase-card">
+              <div class="phase-name">D1 — Outcome Capture</div>
+              <div class="phase-desc">Every donor interaction outcome — regardless of channel — is written back to the Vortex data lake. Timestamped and linked to the specific campaign, channel, and contact attempt. Client-scoped only.</div>
+              <div class="phase-tags">
+                <span class="tag">Appointment Scheduled</span>
+                <span class="tag">Cancelled / Rescheduled</span>
+                <span class="tag">No Response</span>
+                <span class="tag">Donor Declined</span>
+                <span class="tag">Opt-Out</span>
+                <span class="tag">Donation Confirmed via Next Batch</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="phase-row">
+            <div class="phase-connector"><div class="phase-dot"></div><div class="phase-line"></div></div>
+            <div class="phase-card">
+              <div class="phase-name">D2 — Contact Governor Regulation</div>
+              <div class="phase-desc">Contact Governor reads outcome data and adjusts donor contact status for the next cycle. Repeated no-responses may trigger channel change or extended suppression. Donors with active appointments are suppressed. Opt-outs are permanently suppressed under this client.</div>
+              <div class="phase-tags">
+                <span class="tag">Suppressed</span>
+                <span class="tag">Hold — Frequency Rule</span>
+                <span class="tag">Re-Queue — Cleared</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="phase-row">
+            <div class="phase-connector"><div class="phase-dot"></div></div>
+            <div class="phase-card">
+              <div class="phase-name">D3 — Flow Re-Evaluation &amp; Cycle Restart</div>
+              <div class="phase-desc">Next scheduled batch from blood center updates donor attributes. Vortex Flow re-evaluates all donors. Contact Governor incorporates accumulated outcome history. The cycle is continuous — batch in, evaluate, contact, capture outcome, regulate, repeat.</div>
+              <div class="phase-tags">
+                <span class="tag">Next Batch Triggers Re-Evaluation</span>
+                <span class="tag">History Compounds Decision Quality</span>
+                <span class="tag warn">Continuous Cycle</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="callout-note">
+            <span class="note-icon">↺</span>
+            <span><strong>Loop Integrity:</strong> Every outcome — positive or negative — makes the next contact decision more precise. Contact Governor's value compounds over time as outcome history accumulates for each donor within each client's campaign universe.</span>
+          </div>
+
+          <!-- Feedback arc visual -->
+          <div class="feedback-arc">
+            <div class="feedback-arc-icon">↩</div>
+            <div class="feedback-arc-text">
+              <strong>Feedback returns to Part C — Contact Governor</strong><br>
+              Outcome data from D1 continuously feeds back into Contact Governor (C2), which adjusts channel selection and timing for the next Flow eligibility cycle. The loop never closes — it only compounds.
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+
+  </div><!-- end .flow -->
+
+  <!-- LEGEND -->
+  <div class="legend">
+    <div class="legend-title">Part Legend</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#2E75B6"></div>Part A — Blood Center / BECS</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#0E8F8F"></div>Part B — Handoff / Data Lake</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#7B3FD4"></div>Part C — Vortex Platform</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#1D7A3A"></div>Part D — Feedback Loop</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#f0b840"></div>Client-Isolated / Boundary Note</div>
+  </div>
+
+</div><!-- end .page -->
+
+<script>
+  function toggle(id) {
+    const el = document.getElementById(id);
+    el.classList.toggle('expanded');
+  }
+
+  // Intersection observer for staggered entry
+  const parts = document.querySelectorAll('.part');
+  const obs = new IntersectionObserver((entries) => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        e.target.classList.add('visible');
+        obs.unobserve(e.target);
+      }
+    });
+  }, { threshold: 0.1 });
+
+  parts.forEach((p, i) => {
+    p.style.transitionDelay = (i * 0.12) + 's';
+    obs.observe(p);
+  });
+</script>
+
+</body>
+</html>
